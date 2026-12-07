@@ -70,6 +70,10 @@ app.use(auth.router);      // /login、/logout、/api/login 等免认证端点
 // 安全性来自“22 字符随机 ID + 服务端过期”，详见 routes/public-files.js 头注释。
 app.use('/p', require('./routes/public-files'));
 
+// API 通道（自建应用）：Bearer token 自验，必须挂在 auth.middleware 之前——
+// 应用不带 cookie，走不了登录态；验签失败一律 401（见 routes/app-api.js）。
+app.use('/api/v1', require('./routes/app-api'));
+
 app.use(auth.middleware);  // 其余请求需登录态（cookie 或 Basic 头）
 
 // preview-proxy 前置守卫(见其注释):vendor 预览页用根绝对 '/' 取自身新版 HTML,

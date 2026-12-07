@@ -320,8 +320,11 @@ function sweepJournalWrap() {
   try {
     const ms = Math.floor(Number((cfg.memory || {}).wrap_idle_ms) || 0);
     if (ms <= 0) return;
+    // API 通道的会话不进日记：应用问答流水写进日记只会污染下一个真人会话的 ctx（且摘要要烧一次模型）。
+    // 在候选查询这一处挡住即可——journalFragment 只被本条扫描触发，入口过滤后不必逐层再加判断。
     const rows = db.prepare(
-      "SELECT id FROM sessions WHERE journaled_at IS NULL AND status IN ('held','completed') AND updated_at <= ?"
+      "SELECT id FROM sessions WHERE journaled_at IS NULL AND status IN ('held','completed')"
+      + " AND (assistant_type IS NULL OR assistant_type NOT LIKE 'app:%') AND updated_at <= ?"
       + ' ORDER BY updated_at LIMIT ?'
     ).all(now() - ms, WRAP_SWEEP_BATCH);
     for (const r of rows) {
@@ -461,9 +464,12 @@ function resolveProfileName(session) {
 // 按最终名过滤（与发给模型的 tools 字段/prompt.txt dump 同源可对）。allow 空数组 = 零工具（纯文本组合，
 // callModel 对空数组不发 tools 字段）；未配 = 全量。只影响模型「看得到什么」：
 // 名单外但真实存在的工具若被调用，executor 照常执行（HANDLERS 全表分发），不拦不误杀。
-function effectiveTools(profileName) {
+// allowList：调用方给的请求级白名单（API 通道每个请求现传）。传了就以它为准、覆盖 profile 的
+// tools_allow；传 undefined 走原有逻辑（其余调用方行为一字不变）。deny 照旧叠加，deny 赢，
+// 不因白名单而放宽——白名单只决定「看得见什么」，全局屏蔽仍然有效。
+function effectiveTools(profileName, allowList) {
   const prof = profileName && cfg.model_profiles && cfg.model_profiles[profileName];
-  const allow = prof && prof.tools_allow;
+  const allow = Array.isArray(allowList) ? allowList : (prof && prof.tools_allow);
   const deny = prof && Array.isArray(prof.tools_deny) ? prof.tools_deny : cfg.tools_deny;
   let out = TOOL_DEFINITIONS.concat(mcp.toolDefinitions());
   if (Array.isArray(allow)) {
@@ -475,6 +481,17 @@ function effectiveTools(profileName) {
     out = out.filter(t => !t || !t.function || !dset.has(t.function.name));
   }
   return out;
+}
+
+// API 通道的会话级配置（sessions.api_config，JSON）：{prompt?, tools?}。
+// 解析失败/空值一律当空对象：这是每轮必经路径，脏数据不能抛错（非 API 会话拿到的恒为 undefined）。
+function apiConfigOf(session) {
+  const raw = session && session.api_config;
+  if (!raw) return {};
+  try {
+    const o = JSON.parse(raw);
+    return o && typeof o === 'object' ? o : {};
+  } catch (_) { return {}; }
 }
 
 // ---------- 绑定 ----------
@@ -884,9 +901,13 @@ async function runLoopInner(sessionId, run) {
     // profile（prompt+tools 组合）：每迭代现解，前端切模式后下一个请求即生效；
     // 压缩回合同样跟随（小模型会话点「压缩」若回退默认大模板，当场撑爆）。
     const profileName = resolveProfileName(session);
+    // API 通道的会话级覆盖（sessions.api_config，见 routes/app-api.js）：非 API 会话恒为空对象，
+    // 走原有 profile 逻辑，行为一字不变。压缩回合也必须带上同一个 promptOverride——
+    // 压缩请求要与常规请求字节同构，system 段一换前缀缓存整段全断。
+    const apiCfg = apiConfigOf(session);
     const messages = compressing
-      ? compressMessages(session, (cfg.agent || {}).language, mintImageUrl, profileName)
-      : buildMessages(session, (cfg.agent || {}).language, mintImageUrl, profileName);
+      ? compressMessages(session, (cfg.agent || {}).language, mintImageUrl, profileName, apiCfg.prompt)
+      : buildMessages(session, (cfg.agent || {}).language, mintImageUrl, profileName, undefined, undefined, apiCfg.prompt);
     // 发送形态摘要（debug）：只打角色/块类型/数量，不打 URL 与内容；定位「图没到模型」时
     // 一眼区分发送侧没拼上图（image 计数为 0）与上游吞图（计数正确但模型说没看到）。
     if (log.isDebugEnabled && log.isDebugEnabled()) {
@@ -904,7 +925,7 @@ async function runLoopInner(sessionId, run) {
     }
     // 内置工具 + 启动时发现的 MCP 工具（按 profile 白名单过滤），一起随 system prompt 发给模型。
     // 压缩回合也照发：tools 段在最前，删掉等于断整段前缀缓存（尾部指令已写明不要调用工具）。
-    const tools = effectiveTools(profileName);
+    const tools = effectiveTools(profileName, apiCfg.tools);
 
     let result = null;
     let lastErr = null;
@@ -1424,7 +1445,9 @@ function forkSession(sessionId, messageId, user) {
   return { id, copied: r.changes, prefill: point.content || '' };
 }
 
-function createSession(title, preferModelId, assistantType, user, workDir) {
+// forcedId：由调用方指定会话 id（API 通道按客户端 uuid 生成，与 genTaskId 的 task- 序列互不干扰）。
+// 不做唯一性预检——调用方已按 id 查过会话（存在则复用，走不到这里），撞主键由上层兜底。
+function createSession(title, preferModelId, assistantType, user, workDir, forcedId) {
   // 用户锁定模型（auth.users[].model）优先于前端预选；锁定值无效/被禁用时退回原逻辑（用前端预选或全局自动选择）。
   const lock = lockedModelOf(user);
   const lockValid = !!lock && platformModels(platformOf(lock)).includes(lock);
@@ -1444,7 +1467,7 @@ function createSession(title, preferModelId, assistantType, user, workDir) {
     modelId = chooseModel(platformOf(key.id), '') || '';
     if (!modelId) throw Object.assign(new Error('无可用模型：请检查配置并重启服务'), { status_code: 503 });
   }
-  const id = genTaskId();
+  const id = forcedId || genTaskId();
   // 手选目录：直接当作会话工作目录（不建 task-* 子目录）；未选 = 沿用 workspace_root/<会话id>。
   // 选中的目录必须已存在（normalizeWorkDir 已校验），绝不在用户目录里替它 mkdir。
   // 两种情况下目录都由工具执行时懒建（见 tools/executor.js 的 executeTool），纯文本对话不留空目录。
@@ -2182,6 +2205,7 @@ module.exports = {
   patchMessageContent,
   getSession,
   getRun,
+  hasPendingUser, // API 通道判「本轮还没答完」用（与 runLoopInner 立题同口径）
   taskDirOf,
   loadHistory,
   checkToolArgs, // 参数预检/信封解包两个纯函数：导出供探针与回归验证（运行链路由 runLoopInner 内部调用）

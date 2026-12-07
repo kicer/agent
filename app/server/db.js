@@ -188,6 +188,9 @@ function initDb(dbPath) {
   // 迁移：长期记忆收口时刻（memory/engine）：每会话唯一碎片的物理标记，兼做 4h 空闲扫描的预排除
   //（updated_at 门槛一旦越过就永远成立，没有这个标记陈年会话会被每轮扫描重复摘要）。
   if (!cols.some(c => c.name === 'journaled_at')) db.exec('ALTER TABLE sessions ADD COLUMN journaled_at INTEGER');
+  // 迁移：API 通道的会话级覆盖配置（JSON：{prompt?, tools?}，见 routes/app-api.js）。
+  // 空/NULL = 非 API 会话，engine 每轮按原有 profile 逻辑走，行为不变。
+  if (!cols.some(c => c.name === 'api_config')) db.exec('ALTER TABLE sessions ADD COLUMN api_config TEXT');
   // 升级老库：scheduled_tasks 补 brief 列（人话描述「这个任务干什么」，AI 创建时必填；设定任务即下班，
   // brief 直接充当会话的日记碎片底子，零 LLM 成本）。默认空串：存量任务无 brief，其下班碎片降级用 prompt 首行。
   const schedCols = db.prepare('PRAGMA table_info(scheduled_tasks)').all();

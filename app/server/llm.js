@@ -105,19 +105,24 @@ function withSkillList(text, appendFallback) {
   return text;
 }
 
-function systemPromptText(language, profile) {
+// override：调用方现传的 system prompt（API 通道每会话不同，缓存键无法收敛）→ 不进全局缓存、直算。
+// 拼装路径与 profile 完全同源（环境段占位符替换 + 技能段取舍一致），所以自定义 prompt 不放占位符
+// 就真没有环境段/技能段，与 profile 行为一模一样（见下方 custom 的用法）。
+function systemPromptText(language, profile, override) {
   const t = String(language || '').trim();
-  const key = (profile || 'default') + '\u0000' + t;
-  const hit = _promptTextCache.get(key);
-  if (hit) return hit;
+  const key = override ? '' : (profile || 'default') + '\u0000' + t;
+  if (key) {
+    const hit = _promptTextCache.get(key);
+    if (hit) return hit;
+  }
   // 环境段先替（模板里的占位符），再拼技能段：自定义 prompt 没放占位符就真没有环境段/技能段
-  const custom = profile && PROFILE_PROMPTS[profile];
+  const custom = override || (profile && PROFILE_PROMPTS[profile]);
   let text = withSkillList(withEnvSection(custom || SYSTEM_PROMPT_TEMPLATE), !custom);
   if (t) text += '\n\n## Reply Language\n' +
     '- ALWAYS respond to the user in ' + t + '. Tool descriptions, tool outputs and errors are usually in English — ' +
     'never let them switch your reply language. Tool names, parameters, code, file paths and shell commands stay as-is; ' +
     'every sentence addressed to the user MUST be in ' + t + '.';
-  _promptTextCache.set(key, text);
+  if (key) _promptTextCache.set(key, text);
   return text;
 }
 
@@ -208,8 +213,8 @@ function imageLabel(text) {
 // profile：本轮生效的 prompt+tools 组合名（model_profiles，见 engine.resolveProfileName），
 // 空 = 默认全量组合。
 // withProfile=false 时跳过画像快照注入（压缩回合专用，见 compressMessages）。
-function buildMessages(session, language, mintUrl, profile, withProfile, trimOn) {
-  const messages = [{ role: 'system', content: systemPromptText(language, profile) }];
+function buildMessages(session, language, mintUrl, profile, withProfile, trimOn, promptOverride) {
+  const messages = [{ role: 'system', content: systemPromptText(language, profile, promptOverride) }];
   // 用户画像快照（sessions.profile_snapshot，建会话/清空时冻结，见 user-profile.js）：
   // 作为 system 后首条 user 注入，会话内字节恒定不破坏前缀缓存；
   // 刻意不落 messages 表：阶段切换归档、压缩摘要都只动 messages 表，碰不到它。
@@ -546,8 +551,8 @@ function trimToolContent(content, row, callById, roundsAfter, turnsAfter) {
 // 第 1 条的快照抽掉，比裁历史更隐蔽）。模型把画像转述进摘要无伤大雅：快照本就每轮
 // 瞬态重发，重复几行字换整段缓存命中，划算。标题回合是另一套无缓存最小请求，
 // 才能用白名单狠筛——两套逻辑不可串用。
-function compressMessages(session, language, mintUrl, profile) {
-  const messages = buildMessages(session, language, mintUrl, profile);
+function compressMessages(session, language, mintUrl, profile, promptOverride) {
+  const messages = buildMessages(session, language, mintUrl, profile, undefined, undefined, promptOverride);
   messages.push({ role: 'user', content: COMPRESS_PROMPT_TEMPLATE });
   return messages;
 }
