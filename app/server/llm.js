@@ -106,17 +106,20 @@ function withSkillList(text, appendFallback) {
 }
 
 // override：调用方现传的 system prompt（API 通道每会话不同，缓存键无法收敛）→ 不进全局缓存、直算。
-// 拼装路径与 profile 完全同源（环境段占位符替换 + 技能段取舍一致），所以自定义 prompt 不放占位符
-// 就真没有环境段/技能段，与 profile 行为一模一样（见下方 custom 的用法）。
+// override === ''（API 会话没配 prompt）= 真裸模型：不拼默认模板、环境段、技能段、语言段，
+// 返回空串由 buildMessages 直接省掉 system 消息（默认模板是给任务台用的，带 ## Tools/技能清单，
+// 应用侧纯问答不需要也不该看到）。其余情况拼装路径与 profile 完全同源。
 function systemPromptText(language, profile, override) {
+  if (override === '') return '';
   const t = String(language || '').trim();
-  const key = override ? '' : (profile || 'default') + '\u0000' + t;
+  const hasOverride = override !== undefined && override !== null;
+  const key = hasOverride ? '' : (profile || 'default') + '\u0000' + t;
   if (key) {
     const hit = _promptTextCache.get(key);
     if (hit) return hit;
   }
   // 环境段先替（模板里的占位符），再拼技能段：自定义 prompt 没放占位符就真没有环境段/技能段
-  const custom = override || (profile && PROFILE_PROMPTS[profile]);
+  const custom = hasOverride ? override : (profile && PROFILE_PROMPTS[profile]);
   let text = withSkillList(withEnvSection(custom || SYSTEM_PROMPT_TEMPLATE), !custom);
   if (t) text += '\n\n## Reply Language\n' +
     '- ALWAYS respond to the user in ' + t + '. Tool descriptions, tool outputs and errors are usually in English — ' +
@@ -214,7 +217,9 @@ function imageLabel(text) {
 // 空 = 默认全量组合。
 // withProfile=false 时跳过画像快照注入（压缩回合专用，见 compressMessages）。
 function buildMessages(session, language, mintUrl, profile, withProfile, trimOn, promptOverride) {
-  const messages = [{ role: 'system', content: systemPromptText(language, profile, promptOverride) }];
+  // prompt 显式为空（API 会话没配 prompt）→ 整条 system 消息都不发，直接裸对话。
+  const sys = systemPromptText(language, profile, promptOverride);
+  const messages = sys ? [{ role: 'system', content: sys }] : [];
   // 用户画像快照（sessions.profile_snapshot，建会话/清空时冻结，见 user-profile.js）：
   // 作为 system 后首条 user 注入，会话内字节恒定不破坏前缀缓存；
   // 刻意不落 messages 表：阶段切换归档、压缩摘要都只动 messages 表，碰不到它。

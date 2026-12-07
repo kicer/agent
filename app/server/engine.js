@@ -485,18 +485,20 @@ function effectiveTools(profileName, allowList) {
 
 // API 通道的会话级配置（sessions.api_config，JSON）：{prompt?, tools?}。
 // 解析失败/空值一律当空对象：这是每轮必经路径，脏数据不能抛错（非 API 会话拿到的恒为 undefined）。
-// 【默认零工具】app 会话没显式配 tools 时一律补空数组：应用场景是一问一答，全量 14 个工具的
-// schema 每轮白烧 token，模型还可能自发去调。要工具必须显式传名字白名单。
+// 【默认零工具 + 空 prompt】app 会话没配 prompt 时给空串：buildMessages 看到 '' 就连
+// system 消息都不发（真裸模型）。不能回落默认模板——那是任务台的 prompt，带 ## Tools/技能清单，
+// 应用侧纯问答既不需要，还会让模型把工具调用语法当正文吐出来。
 function apiConfigOf(session) {
   const isApp = String((session && session.assistant_type) || '').indexOf('app:') === 0;
   const raw = session && session.api_config;
-  if (!raw) return isApp ? { tools: [] } : {};
+  if (!raw) return isApp ? { tools: [], prompt: '' } : {};
   let o = {};
   try {
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object') o = parsed;
   } catch (_) { o = {}; }
   if (isApp && !Array.isArray(o.tools)) o.tools = [];
+  if (isApp && typeof o.prompt !== 'string') o.prompt = '';
   return o;
 }
 
