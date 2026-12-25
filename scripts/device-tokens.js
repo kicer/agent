@@ -13,8 +13,12 @@ const path = require('path');
 module.paths.unshift(path.join(__dirname, '..', 'app', 'node_modules'));
 const Database = require('better-sqlite3');
 
-const cfg = require('../app/server/config').loadConfig();
-const db = new Database(cfg.db_path);
+// 直接给 loadConfig 传项目根目录的 config.yml（容器里的路径 /app/config.yml 在宿主不存在）
+const cfg = require('../app/server/config').loadConfig(path.join(__dirname, '..', 'config.yml'));
+const dbPath = cfg.db_path.startsWith('/workspace/')
+  ? path.join(__dirname, '..', 'data', path.basename(cfg.db_path))
+  : cfg.db_path;
+const db = new Database(dbPath);
 db.pragma('journal_mode = WAL');
 
 const TABLE = 'device_tokens';
