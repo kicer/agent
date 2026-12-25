@@ -51,7 +51,7 @@ const server = http.createServer(app);
 
 // 设备接入（devices.js）：设备主动出站连 wss://<公网前缀>/dev/ws。
 // 只在「有公网前缀 + 配了 DEVICE_TOKEN」时真正挂升级处理器，本地部署静默跳过。
-devices.init(cfg);
+devices.init(cfg, db);
 devices.attach(server);
 
 // wxbot 内网回调（/wxhook/inbox|hook）：凭共享服务 token（Bearer）把门，微信用户永远不该直接碰

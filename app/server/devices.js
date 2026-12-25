@@ -22,15 +22,17 @@ const MAX_OUT_CHARS = 256 * 1024; // 单流回传上限，超出截断（免得�
 const state = {
   enabled: false,
   token: '',
+  db: null,
   wss: null,
   byName: new Map(), // name -> device
   pending: new Map(), // 请求 id -> { onChunk, onExit, onHealth }
 };
 
-function init(cfg) {
+function init(cfg, db) {
   const base = String((cfg.public_link && cfg.public_link.base_url) || '').trim();
   state.token = String(process.env.DEVICE_TOKEN || '').trim();
-  state.enabled = !!(base && state.token);
+  state.db = db || null;
+  state.enabled = !!(base && (state.token || state.db));
   if (state.enabled) {
     let host = base;
     try { host = new URL(base).host; } catch (_) { /* 保留原文 */ }
@@ -45,11 +47,20 @@ function enabled() {
   return state.enabled;
 }
 
-function tokenOK(given) {
-  if (!state.token) return false;
-  const a = Buffer.from(String(given || ''));
-  const b = Buffer.from(state.token);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+// tokenOK：旧 DEVICE_TOKEN 直接放行；其余查 device_tokens 表（仅 approved）。
+// 未登记的 token 在握手阶段放行，等 hello 时插入 pending 并拒绝执行（见 onHello）。
+function tokenOK(given, bearer) {
+  const g = String(given || '');
+  if (!g) return false;
+  if (state.token && g.length === state.token.length
+      && crypto.timingSafeEqual(Buffer.from(g), Buffer.from(state.token))) return true;
+  if (!state.db) return false;
+  const row = state.db.prepare('SELECT status FROM device_tokens WHERE token_hash = ?').get(hash(g));
+  return !!(row && row.status === 'approved');
+}
+
+function hash(token) {
+  return crypto.createHash('sha256').update(token).digest('hex');
 }
 
 function attach(server) {
@@ -61,13 +72,16 @@ function attach(server) {
     if (url.pathname !== PATH) return; // 不认识的 upgrade 不归这层管
     const hdr = String(req.headers.authorization || '');
     const bearer = hdr.toLowerCase().startsWith('bearer ') ? hdr.slice(7).trim() : '';
-    if (!tokenOK(bearer || url.searchParams.get('token'))) {
+    const given = bearer || url.searchParams.get('token') || '';
+    // 有 db 时允许未登记 token 先建连，等 hello 决定：pending 拒执行 / approved 放行 / revoked 踢。
+    // 没 db 时保留原行为（只认旧 DEVICE_TOKEN）。
+    if (!state.db && !tokenOK(given)) {
       log.warn('devices', '设备接入被拒：token 不匹配（来自 ' + (req.socket.remoteAddress || '?') + '）');
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
       socket.destroy();
       return;
     }
-    state.wss.handleUpgrade(req, socket, head, ws => state.wss.emit('connection', ws, req));
+    state.wss.handleUpgrade(req, socket, head, ws => state.wss.emit('connection', ws, req, given));
   });
   state.wss.on('connection', onConnection);
   setInterval(() => {
@@ -83,10 +97,11 @@ function attach(server) {
   }, PING_MS).unref();
 }
 
-function onConnection(ws) {
+function onConnection(ws, req, given) {
   const dev = {
     ws, name: null, os: '', arch: '', shell: '', shellPath: '', shellVer: '', root: '', ver: '',
     connectedAt: Date.now(), lastSeen: Date.now(), helloTimer: null,
+    given: given || '', authed: false, status: 'pending',
   };
   dev.helloTimer = setTimeout(() => {
     if (!dev.name) { try { ws.close(4001, 'hello timeout'); } catch (_) {} }
@@ -97,6 +112,7 @@ function onConnection(ws) {
     try { m = JSON.parse(String(raw)); } catch (_) { return; }
     dev.lastSeen = Date.now();
     if (m.t === 'hello') return onHello(dev, m);
+    if (!dev.authed) return; // 未批准/未认证的连接不许做任何事
     if (m.t === 'chunk') {
       const p = state.pending.get(m.id);
       if (p && p.onChunk) p.onChunk(m);
@@ -144,19 +160,57 @@ function onHello(dev, m) {
   dev.root = String(m.root || '');
   dev.ver = String(m.ver || '');
 
+  // 审批：旧 DEVICE_TOKEN 直接通过；其余查/登记 device_tokens（pending 不放行）
+  const legacy = state.token && dev.given.length === state.token.length
+    && crypto.timingSafeEqual(Buffer.from(dev.given), Buffer.from(state.token));
+  if (legacy) {
+    dev.authed = true;
+    dev.status = 'approved';
+  } else if (state.db) {
+    const h = hash(dev.given);
+    const now = Date.now();
+    let row = state.db.prepare('SELECT * FROM device_tokens WHERE token_hash = ?').get(h);
+    if (!row) {
+      state.db.prepare('INSERT INTO device_tokens (token_hash, device_id, name, model, status, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(h, String(m.device_id || ''), dev.name, String(m.model || ''), 'pending', now, now);
+      row = state.db.prepare('SELECT * FROM device_tokens WHERE token_hash = ?').get(h);
+      log.info('devices', `新设备待批准：${dev.name}（token_hash=${h.slice(0, 8)}，运行 scripts/device-tokens.js approve ${h.slice(0, 8)}）`);
+    } else {
+      state.db.prepare('UPDATE device_tokens SET last_seen = ?, name = ?, device_id = ?, model = ? WHERE token_hash = ?')
+        .run(now, dev.name, String(m.device_id || ''), String(m.model || ''), h);
+    }
+    dev.status = row.status;
+    dev.authed = row.status === 'approved';
+    if (row.status === 'revoked') {
+      log.warn('devices', `设备已吊销，拒绝接入：${dev.name}（token_hash=${h.slice(0, 8)}）`);
+      try { ws.close(4003, 'revoked'); } catch (_) {}
+      return;
+    }
+    if (row.status === 'pending') {
+      log.info('devices', `设备待批准，已拒执行：${dev.name}（token_hash=${h.slice(0, 8)}）`);
+    }
+  } else {
+    try { ws.close(4001, 'unauthorized'); } catch (_) {}
+    return;
+  }
+
   const old = state.byName.get(dev.name);
   if (old && old !== dev) {
     log.warn('devices', '同名设备重新接入，踢掉旧连接：' + dev.name);
     try { old.ws.close(4000, 'replaced'); } catch (_) {}
   }
   state.byName.set(dev.name, dev);
-  log.info('devices', `设备上线：${dev.name}（${dev.os}/${dev.arch} shell=${dev.shellPath || dev.shell} ${dev.shellVer} root=${dev.root}）`);
+  log.info('devices', `设备上线：${dev.name}（${dev.os}/${dev.arch} shell=${dev.shellPath || dev.shell} ${dev.shellVer} root=${dev.root} status=${dev.status}）`);
 }
 
 function pick(name) {
-  if (name) return state.byName.get(String(name).trim()) || null;
-  const first = state.byName.values().next();
-  return first.done ? null : first.value;
+  let dev;
+  if (name) dev = state.byName.get(String(name).trim()) || null;
+  else {
+    const first = state.byName.values().next();
+    dev = first.done ? null : first.value;
+  }
+  return dev && dev.authed ? dev : null;
 }
 
 function list() {
@@ -216,7 +270,12 @@ function newJobId() {
 function exec({ device, command, cwd, timeout_ms }) {
   return new Promise((resolve, reject) => {
     const dev = pick(device);
-    if (!dev) return reject(new Error(device ? `设备 ${device} 不在线` : '当前没有设备在线'));
+    if (!dev) {
+      const raw = device ? state.byName.get(String(device).trim()) : null;
+      return reject(new Error(raw && raw.status === 'pending'
+        ? `设备 ${raw.name} 待批准（运行 scripts/device-tokens.js approve ${raw.name}）`
+        : (device ? `设备 ${device} 不在线` : '当前没有设备在线')));
+    }
     const cmd = String(command || '');
     if (!cmd.trim()) return reject(new Error('command 不能为空'));
     const tmo = Math.min(Math.max(Number(timeout_ms) || DEFAULT_TIMEOUT_MS, 1000), MAX_TIMEOUT_MS);

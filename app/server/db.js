@@ -179,6 +179,21 @@ function initDb(dbPath) {
     CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
     CREATE INDEX IF NOT EXISTS idx_files_session ON files(session_id);
     CREATE INDEX IF NOT EXISTS idx_model_usage_model_time ON model_usage(model_id, created_at);
+
+    -- 设备自生成 token 的审批表（devices.js）：首次接入进 pending，不经服务端同意不执行任何命令。
+    -- token_hash = sha256(token)（库里不存明文）；status = pending | approved | revoked。
+    -- 旧 DEVICE_TOKEN 仍作为兼容密钥直接放行，不占本表。
+    CREATE TABLE IF NOT EXISTS device_tokens (
+      token_hash TEXT PRIMARY KEY,
+      device_id  TEXT,
+      name       TEXT,
+      model      TEXT,
+      status     TEXT NOT NULL DEFAULT 'pending',
+      first_seen INTEGER NOT NULL,
+      last_seen  INTEGER,
+      approved_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_device_tokens_status ON device_tokens(status);
   `);
   // 升级老库：model_usage 补 cached_tokens 列（输入 token 缓存命中量累计，算历史命中率）
   try { db.exec('ALTER TABLE model_usage ADD COLUMN cached_tokens INTEGER DEFAULT 0'); } catch (_) { /* 已存在 */ }
