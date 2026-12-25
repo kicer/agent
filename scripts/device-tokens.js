@@ -8,8 +8,10 @@
 //   node scripts/device-tokens.js delete <key>    # 删除记录（下次接入重新进 pending）
 //
 // <key> 匹配顺序：token_hash 前缀 → name 模糊（大小写不敏感）→ device_id 模糊；多条命中则报错要求更精确。
-const Database = require('better-sqlite3');
 const path = require('path');
+// 依赖装在 app/node_modules（服务器宿主未必全局装），补进模块搜索路径
+module.paths.unshift(path.join(__dirname, '..', 'app', 'node_modules'));
+const Database = require('better-sqlite3');
 
 const cfg = require('../app/server/config').loadConfig();
 const db = new Database(cfg.db_path);
