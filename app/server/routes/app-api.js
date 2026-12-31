@@ -320,12 +320,19 @@ router.get('/progress', wrap((req, res) => {
   const steps = [];
   for (const r of rows) {
     let tools = [];
+    let calls = [];
     if (r.tool_calls) {
       try {
-        tools = (JSON.parse(r.tool_calls) || [])
-          .map(t => (t.function && t.function.name) || t.name || '')
-          .filter(Boolean);
-      } catch (_) { tools = []; }
+        for (const t of (JSON.parse(r.tool_calls) || [])) {
+          const f = (t && t.function) || t || {};
+          const nm = f.name || '';
+          if (!nm) continue;
+          tools.push(nm);
+          let a = f.arguments;
+          if (typeof a !== 'string') a = JSON.stringify(a || {});
+          calls.push({ name: nm, args: String(a).slice(0, 600) });   /* 参数原文，界面显示命令行用 */
+        }
+      } catch (_) { tools = []; calls = []; }
     }
     let usage = null;
     if (r.usage) {
@@ -337,7 +344,7 @@ router.get('/progress', wrap((req, res) => {
     const kind = r.role === 'tool' ? 'tool' : (tools.length ? 'think' : 'answer');
     let text = r.content || '';
     if (kind === 'tool' && text.length > 2000) text = text.slice(0, 2000) + '…';
-    steps.push({ id: r.id, kind, text, tools, name: r.name || null, usage, ts: r.created_at });
+    steps.push({ id: r.id, kind, text, tools, calls, name: r.name || null, usage, ts: r.created_at });
   }
   res.json({
     uuid: uuid, session_id: s.id,
