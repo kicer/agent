@@ -336,7 +336,7 @@ router.get('/progress', wrap((req, res) => {
     }
     const kind = r.role === 'tool' ? 'tool' : (tools.length ? 'think' : 'answer');
     let text = r.content || '';
-    if (kind === 'tool' && text.length > 300) text = text.slice(0, 300) + '…';
+    if (kind === 'tool' && text.length > 2000) text = text.slice(0, 2000) + '…';
     steps.push({ id: r.id, kind, text, tools, name: r.name || null, usage, ts: r.created_at });
   }
   res.json({
