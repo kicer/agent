@@ -299,7 +299,56 @@ router.get('/reply', wrap((req, res) => {
   res.json({ uuid: uuid, session_id: s.id, status: 'done', message_id: row.id, content: row.content });
 }));
 
+// ---------- GET /api/v1/progress ----------
+// 只读「步骤流水」：id > since 的 assistant/tool 行，一条一行，不流式。
+// 调用方（许愿树）每隔 ~1 秒拉一次，把新增的 steps 追加到界面即可。
+//   steps[].kind: think（带工具调用的思考）| tool（工具回执）| answer（最终答复）
+//   steps[].usage: {pt, ct, cached} 仅 assistant 有（tool 行恒为 null）
+//   last_id: 本次返回的最大消息 id；下次的 since 就用它（无新增时等于入参）
+router.get('/progress', wrap((req, res) => {
+  const uuid = resolveUuid(req.query.uuid);
+  const s = engine.getSession(sessionIdOf(req.appUser, uuid));
+  if (!s) return res.status(404).json({ error: '会话不存在' });
+  if (String(s.assistant_type || '') !== APP_TYPE + req.appUser) {
+    return res.status(403).json({ error: '会话不属于该应用' });
+  }
+  const since = Number(req.query.since) || 0;
+  const rows = db().prepare(
+    "SELECT id, role, content, tool_calls, name, type, usage, created_at FROM messages"
+    + " WHERE session_id = ? AND id > ? AND role IN ('assistant','tool') ORDER BY id LIMIT 200"
+  ).all(s.id, since);
+  const steps = [];
+  for (const r of rows) {
+    let tools = [];
+    if (r.tool_calls) {
+      try {
+        tools = (JSON.parse(r.tool_calls) || [])
+          .map(t => (t.function && t.function.name) || t.name || '')
+          .filter(Boolean);
+      } catch (_) { tools = []; }
+    }
+    let usage = null;
+    if (r.usage) {
+      try {
+        const u = JSON.parse(r.usage);
+        usage = { pt: u.pt || 0, ct: u.ct || 0, cached: u.cached == null ? null : u.cached };
+      } catch (_) { usage = null; }
+    }
+    const kind = r.role === 'tool' ? 'tool' : (tools.length ? 'think' : 'answer');
+    let text = r.content || '';
+    if (kind === 'tool' && text.length > 300) text = text.slice(0, 300) + '…';
+    steps.push({ id: r.id, kind, text, tools, name: r.name || null, usage, ts: r.created_at });
+  }
+  res.json({
+    uuid: uuid, session_id: s.id,
+    running: running(s.id),
+    last_id: steps.length ? steps[steps.length - 1].id : since,
+    steps: steps,
+  });
+}));
+
 module.exports = router;
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 // token 怎么算（调用方用任意语言实现同一段，算一次贴进应用配置）：

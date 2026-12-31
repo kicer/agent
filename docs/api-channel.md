@@ -34,7 +34,7 @@ node -e "console.log(require('crypto').createHash('sha256')
 
 ---
 
-## 二、三个接口
+## 二、四个接口
 
 所有路径前缀 `/api/v1`，请求/响应都是 JSON。
 
@@ -43,6 +43,7 @@ node -e "console.log(require('crypto').createHash('sha256')
 | `POST /config` | 建会话 / 改配置（prompt、tools、标题） |
 | `POST /chat` | 发消息，同步等结果或异步取句柄 |
 | `GET /reply` | 异步模式下取回结果（单次查询，服务端不轮询） |
+| `GET /progress` | 只读步骤流水：本轮每步（思考 / 工具回执 / 答复）一条，供进度展示 |
 
 ### 2.1 `POST /config`
 
@@ -109,6 +110,33 @@ GET /api/v1/reply?uuid=user42&message_id=49053
 
 ---
 
+### 2.4 `GET /progress`
+
+不流式。返回 `id > since` 的 assistant/tool 消息，一条一步——「思考 1 次 + 执行 3 轮命令」就是 4 条。
+调用方每 ~1 秒拉一次、把新增的 `steps` 追加到界面即可。
+
+```
+GET /api/v1/progress?uuid=user42&since=0
+```
+
+```json
+{ "uuid": "user42", "session_id": "api-app-user42", "running": true, "last_id": 1834,
+  "steps": [
+    { "id": 1831, "kind": "think",  "text": "我先看一下目录…", "tools": ["list_directory"],
+      "name": null, "usage": {"pt": 1200, "ct": 45, "cached": 1024}, "ts": 1767... },
+    { "id": 1832, "kind": "tool",  "text": "…命令输出…", "tools": [], "name": "list_directory",
+      "usage": null, "ts": ... },
+    { "id": 1834, "kind": "answer", "text": "最终答复……", "tools": [], "name": null,
+      "usage": {"pt": 1500, "ct": 120, "cached": 1300}, "ts": ... }
+  ] }
+```
+
+- `kind`：`think`（assistant 带工具调用）/ `tool`（工具回执，正文截到 300 字）/ `answer`（无工具调用的最终答复）
+- `usage`：{`pt`=输入、`ct`=输出、`cached`=缓存命中}，仅 assistant 有；`tool` 行恒为 `null`
+- `last_id`：本次返回的最大消息 id，下次的 `since` 传它（无新增时原样返回）
+- `running`：`true` = 还在跑；`false` 且没有新的 `answer` = 还没开始/已完成（看最后一条）
+
+
 ## 三、最小接入示例
 
 ```js
@@ -168,8 +196,8 @@ curl -X POST http://127.0.0.1:8090/api/v1/chat \
    值没变时不会重复写库。想让某个会话回到零工具，显式传 `"tools": []`。
 3. **零工具最快最省**。`tools` 一旦非空，回合长度就不可控（模型可能连调多轮），
    同步接口的耗时会从 1~2 秒变成 10 秒以上。
-4. **只返回最后一条结论**，中间的工具调用文本不上报。所以别指望从 `content` 里看到执行细节——
-   要看过程就用网页端（同 `uuid` 对应的会话在列表里）。
+4. **`chat` / `reply` 只返回最后一条结论**，中间的工具调用文本不在里面——要看过程用 `/progress`
+   （每步一条）或网页端（同 `uuid` 对应的会话在列表里）。
 5. **日记不收**。API 会话不进长期记忆（`assistant_type = app:*` 在收口扫描里被排除），
    不会污染你下一个真人会话的上下文。
 6. **改 password 后要重启服务**，token 才失效（配置是冷加载）。
