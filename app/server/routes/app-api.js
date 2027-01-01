@@ -199,11 +199,11 @@ function waitTurn(sid, baseId, timeoutMs) {
 
 // 发一条消息；上一轮还在跑就走「立即发送」（杀进程 + 收尾后立刻投递队首）。
 // 返回 true = 中断了上一轮。
-function sendText(sid, text) {
+function sendText(sid, text, mode) {
   if (running(sid)) {
     const q = engine.enqueueMessage(sid, text, { mode: 'queue' });
     if (q && q.queued && q.pending_id) {
-      engine.promotePending(sid, q.pending_id, 'now');
+      engine.promotePending(sid, q.pending_id, mode === 'interject' ? 'interject' : 'now');
       return true;
     }
     return false; // 判定与入队之间刚好收尾：enqueueMessage 已直接发送
@@ -247,7 +247,7 @@ router.post('/chat', wrap(async (req, res) => {
   const wait = b.async ? null : waitTurn(s.id, baseId, TURN_TIMEOUT_MS);
   let interrupted = false;
   try {
-    interrupted = sendText(s.id, text);
+    interrupted = sendText(s.id, text, b.mode);
   } catch (e) {
     if (wait) wait.cancel();
     throw e;
