@@ -15,7 +15,7 @@ RUN set -eux; \
 
 # 装完清 apt 列表，不给镜像多留几十 MB。
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git \
+    && apt-get install -y --no-install-recommends git zip unzip \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
