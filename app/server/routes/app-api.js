@@ -302,6 +302,18 @@ router.get('/reply', wrap((req, res) => {
 // ---------- POST /api/v1/stop ----------
 // 许愿树「中止执行」：和网页的「终止」按钮同一条路（engine.stop：杀进程 + abort + 清空待投递队列）。
 // 只停当前回合，会话保留（同一个 uuid 之后还能接着发）。
+router.post('/clear', wrap((req, res) => {
+  const uuid = resolveUuid((req.body || {}).uuid);
+  const s = engine.getSession(sessionIdOf(req.appUser, uuid));
+  if (!s) return res.status(404).json({ error: '会话不存在' });
+  if (String(s.assistant_type || '') !== APP_TYPE + req.appUser) {
+    return res.status(403).json({ error: '会话不属于该应用' });
+  }
+  const r = engine.clearSessionMessages(s.id);
+  log.info('api', req.appUser + ' clear ' + s.id);
+  res.json({ uuid, session_id: s.id, cleared: true, ...(r || {}) });
+}));
+
 router.post('/stop', wrap((req, res) => {
   const uuid = resolveUuid((req.body || {}).uuid);
   const s = engine.getSession(sessionIdOf(req.appUser, uuid));
