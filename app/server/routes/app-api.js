@@ -201,12 +201,14 @@ function waitTurn(sid, baseId, timeoutMs) {
 // 返回 true = 中断了上一轮。
 function sendText(sid, text, mode) {
   if (running(sid)) {
-    const q = engine.enqueueMessage(sid, text, { mode: 'queue' });
-    if (q && q.queued && q.pending_id) {
+    const q = engine.enqueueMessage(sid, text, { mode: mode === 'interject' ? 'interject' : 'queue' });
+    if (q && q.queued && q.pending_id && !q.merged) {
+      // 累加式干预：enqueueMessage 已把新文本合并进队里那条干预，不需要再升级（那一条
+      // 早先 promote 过；现在再 promote 会因非队首 409）。只有新建的干预才 promote。
       engine.promotePending(sid, q.pending_id, mode === 'interject' ? 'interject' : 'now');
       return true;
     }
-    return false; // 判定与入队之间刚好收尾：enqueueMessage 已直接发送
+    return !!(q && q.merged); // 合并成功也算「已处理」
   }
   engine.postUserMessage(sid, text);
   return false;

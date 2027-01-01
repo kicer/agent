@@ -1550,7 +1550,17 @@ function enqueueMessage(sessionId, content, opts) {
   };
   const list = pendingList(sessionId).slice();
   if (mode === 'interject') {
-    // 插到第一条「排队」消息之前；已在队列里的干预消息仍保持先来后到（不反序）。
+    // 累加式干预：队列里若已有一条还没投递的干预，就把新文本追加到它后面，
+    // 而不是再新建一条（避免 agent 卡住时干预堆积触发队首升级 409）。
+    const last = [...list].reverse().find(x => x.mode === 'interject');
+    if (last) {
+      last.content = last.content + '\n' + text;
+      pendings.set(sessionId, list);
+      bus.emit(sessionId, 'pending_added', publicPending(last));
+      log.info('msg', sessionId + ' 干预追加合并（队列 ' + list.length + '）：' + text.slice(0, 60).replace(/\s+/g, ' '));
+      return { pending_id: last.id, queued: true, pending: list.map(publicPending), merged: true };
+    }
+    // 没有可合并的干预 → 插到第一条「排队」消息之前；已有的干预保持先来后到。
     const i = list.findIndex(x => x.mode === 'queue');
     if (i < 0) list.push(item); else list.splice(i, 0, item);
   } else {
