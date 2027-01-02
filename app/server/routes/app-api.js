@@ -383,6 +383,43 @@ router.get('/progress', wrap((req, res) => {
   });
 }));
 
+// ---------- GET /api/v1/stream ----------
+// 流式下行（给许愿树 server 用）：把该会话的 bus 事件原样转成 SSE。
+// 与网页端 /api/sessions/:id/stream 同一条 bus，只是走 /api/v1 的 Bearer 认证。
+// 事件：assistant_delta（逐 token，50ms 合并）、reasoning_delta、tool_call、tool_result、
+//       assistant_message、status、done、error。
+router.get('/stream', (req, res) => {
+  const user = authUser(req);
+  if (!user) return res.status(401).json({ error: '无效的 token' });
+  const uuid = resolveUuid(req.query.uuid);
+  const s = engine.getSession(sessionIdOf(user, uuid));
+  if (!s) return res.status(404).json({ error: '会话不存在' });
+  if (String(s.assistant_type || '') !== APP_TYPE + user) {
+    return res.status(403).json({ error: '会话不属于该应用' });
+  }
+  const bus = engine.getBus();
+  res.set({
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  res.flushHeaders && res.flushHeaders();
+  res.write('retry: 3000\n\n');
+  bus.addClient(s.id, res);
+  const heartbeat = setInterval(() => {
+    try { res.write('event: ping\ndata: {}\n\n'); } catch (_) {}
+  }, 15000);
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    bus.removeClient(s.id, res);
+  });
+  // 补发一个 status，让订阅方立刻知道当前会话状态
+  bus.emit(s.id, 'status', {
+    session_id: s.id, status: s.status, model_id: s.model_id,
+  });
+});
+
 module.exports = router;
 
 
