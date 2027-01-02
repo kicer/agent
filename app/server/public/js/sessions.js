@@ -458,6 +458,7 @@
       const act = el.dataset.act;
       if (act === 'schedule') el.disabled = !inChat;
       else if (act === 'compact') el.disabled = !compactOk;
+      else if (act === 'export') el.disabled = !inChat;
     });
     // 当前模型：桌面文字位（仅会话内显示）+ 移动菜单副标题（过长由 CSS 省略号截断）
     const name = currentModelLabel();
@@ -499,6 +500,9 @@
     // 压缩图标仅会话内有意义
     const cchip = $('hdr-compact');
     if (cchip) cchip.classList.toggle('hidden', !inChat);
+    // 导出：会话内有意义
+    const echip = $('hdr-export');
+    if (echip) echip.classList.toggle('hidden', !inChat);
     // 移动菜单里的定时任务副标题
     const ssub = $('ha-sched-sub');
     if (ssub) {
@@ -526,11 +530,17 @@
   function toggleHeaderMenu() {
     if ($('ha-menu').classList.contains('hidden')) openHeaderMenu(); else closeHeaderMenu();
   }
+  // 导出当前会话为 Markdown：同源导航（带登录 cookie）→ 服务端回 attachment 直接落文件
+  function exportSession() {
+    if (!(state.view === 'chat' && state.sessionId)) { toast('先打开一个会话'); return; }
+    window.location.href = '/api/sessions/' + encodeURIComponent(state.sessionId) + '/export.md';
+  }
   function runHeaderAction(act) {
     closeHeaderMenu();
     if (act === 'model') openModelSwitch();
     else if (act === 'schedule') openScheduleModal();
     else if (act === 'compact') summarizeChat();
+    else if (act === 'export') exportSession();
     else if (act === 'theme') cycleTheme();
     else if (act === 'new') newChat();
   }

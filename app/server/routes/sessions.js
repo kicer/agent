@@ -5,6 +5,7 @@ const path = require('path');
 const engine = require('../engine');
 const scheduler = require('../scheduler'); // 复用 validateCron（cron 可解析 + 间隔 ≥1h）；scheduler 顶层不 require 路由，无循环引用
 const log = require('../log');
+const { downloadDisposition } = require('../download-send');
 
 const router = express.Router();
 
@@ -155,6 +156,110 @@ function attachToolCallMap(row, toolCallMsgMap) {
 }
 
 const MSG_COLS = 'id, role, content, reasoning, tool_calls, tool_call_id, name, type, is_error, usage, created_at';
+
+// ---------- 导出会话为 Markdown（顶部“导出”按钮 / GET /api/sessions/:id/export.md） ----------
+// 全量导出：全部消息（含已存档的旧段、工具调用与回执、思考内容），按时间顺序。
+// 与界面不同，这里不丢内容：工具调用参数/结果、reasoning 都原样进文档。
+function bjTime(ms) {
+  if (!ms) return '';
+  const d = new Date(Number(ms) + 8 * 3600 * 1000);
+  const p = n => String(n).padStart(2, '0');
+  return d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate())
+    + ' ' + p(d.getUTCHours()) + ':' + p(d.getUTCMinutes());
+}
+// 代码围栏：内容里本来就有的反引号要比它多一层，别把 markdown 截断
+function mdFence(text, lang) {
+  const s = String(text == null ? '' : text);
+  let n = 3;
+  for (const m of (s.match(/`+/g) || [])) n = Math.max(n, m.length + 1);
+  return '`'.repeat(n) + (lang || '') + '\n' + s + '\n' + '`'.repeat(n);
+}
+function exportMarkdown(session, rows) {
+  const out = [];
+  out.push('# ' + (session.title || session.id));
+  out.push('');
+  out.push('- 会话：`' + session.id + '`');
+  if (session.model_id) out.push('- 模型：' + session.model_id);
+  if (session.status) out.push('- 状态：' + session.status);
+  if (session.created_at) out.push('- 创建：' + bjTime(session.created_at));
+  if (session.updated_at) out.push('- 更新：' + bjTime(session.updated_at));
+  out.push('- 导出：' + bjTime(Date.now()));
+  out.push('- 消息数：' + rows.length);
+  out.push('');
+  out.push('---');
+  out.push('');
+
+  for (const r of rows) {
+    const role = r.role;
+    const content = r.content == null ? '' : String(r.content);
+    const tag = r.type === 'archived' ? '（已存档）' : '';
+    if (role === 'tool') {
+      out.push('### 工具回执：' + (r.name || 'tool') + tag);
+      out.push('');
+      if (r.is_error) out.push('> 执行失败');
+      out.push(mdFence(content, 'text'));
+      out.push('');
+      continue;
+    }
+    if (role === 'assistant') {
+      out.push('### 助手' + tag + (r.created_at ? ' · ' + bjTime(r.created_at) : ''));
+      out.push('');
+      if (content.trim()) { out.push(content); out.push(''); }
+      if (r.reasoning && String(r.reasoning).trim()) {
+        out.push('<details><summary>思考过程</summary>');
+        out.push('');
+        out.push(String(r.reasoning));
+        out.push('');
+        out.push('</details>');
+        out.push('');
+      }
+      if (r.tool_calls) {
+        let calls = [];
+        try { calls = JSON.parse(r.tool_calls) || []; } catch (_) {}
+        for (const c of calls) {
+          const f = (c && c.function) || c || {};
+          const nm = f.name || 'tool';
+          let args = f.arguments;
+          if (typeof args !== 'string') args = JSON.stringify(args == null ? {} : args);
+          out.push('**工具调用：`' + nm + '`**');
+          out.push('');
+          out.push(mdFence(args, 'json'));
+          out.push('');
+        }
+      }
+      if (!content.trim() && !(r.reasoning && String(r.reasoning).trim()) && !r.tool_calls) {
+        out.push('（空）');
+        out.push('');
+      }
+      continue;
+    }
+    // user（含各类系统注入注记）
+    const noteType = r.type && r.type !== 'archived' ? r.type : '';
+    out.push('### 用户' + (noteType ? '（' + noteType + '）' : '') + tag
+      + (r.created_at ? ' · ' + bjTime(r.created_at) : ''));
+    out.push('');
+    out.push(content);
+    out.push('');
+  }
+  return out.join('\n') + '\n';
+}
+
+router.get('/:id/export.md', wrap((req, res) => {
+  const session = engine.getSession(req.params.id);
+  if (!session) return sendErr(res, Object.assign(new Error('会话不存在'), { status_code: 404 }));
+  const db = engine.getDb();
+  const rows = db.prepare(
+    'SELECT id, role, content, reasoning, tool_calls, tool_call_id, name, type, is_error, created_at'
+    + ' FROM messages WHERE session_id = ? ORDER BY id'
+  ).all(session.id);
+  const md = exportMarkdown(session, rows);
+  const name = String(session.title || session.id).replace(/[\\\/:*?"<>|\n\r\t]/g, '_').slice(0, 60) || session.id;
+  const stamp = bjTime(Date.now()).replace(/[-: ]/g, '').slice(0, 12);
+  res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+  res.setHeader('Content-Disposition', downloadDisposition(name + '-' + stamp + '.md'));
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.send(md);
+}));
 
 router.get('/:id', wrap((req, res) => {
   const session = engine.getSession(req.params.id);
