@@ -128,6 +128,7 @@
   <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path></symbol>
   <symbol id="i-upload-cloud" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></symbol>
+  <symbol id="i-export" viewBox="0 0 24 24"><line x1="12" y1="4" x2="12" y2="15"></line><polyline points="7.5 10.5 12 15 16.5 10.5"></polyline><line x1="5" y1="19.5" x2="19" y2="19.5"></line></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></symbol>
   <symbol id="i-chevron-left" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"></polyline></symbol>
   <symbol id="i-x-line-b" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></symbol>
@@ -193,7 +194,7 @@
           <svg class="ic" viewBox="0 0 24 24"><use href="#i-database"/></svg>
         </button>
         <button class="icon-btn ha-btn hdr-export hidden" id="hdr-export" data-act="export" data-tip="导出会话（Markdown）" aria-label="导出会话">
-          <svg class="ic" viewBox="0 0 24 24"><use href="#i-download"/></svg>
+          <svg class="ic" viewBox="0 0 24 24"><use href="#i-export"/></svg>
         </button>
       </div>
 
@@ -229,7 +230,7 @@
             <span class="ha-item-main">压缩上下文</span>
           </button>
           <button class="ha-item" role="menuitem" data-act="export">
-            <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-download"/></svg>
+            <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-export"/></svg>
             <span class="ha-item-main">导出会话（Markdown）</span>
           </button>
           <button class="ha-item" role="menuitem" data-act="theme" id="theme-toggle-mobile">

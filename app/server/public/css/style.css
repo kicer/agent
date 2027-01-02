@@ -2172,6 +2172,10 @@ body.pv-max .pv-code { max-width: none; padding-left: 16px; padding-right: 16px;
 /* 压缩：沿用原状态栏的蓝色圆柱图标 */
 #header-meta .hdr-compact { color: var(--active); }
 #header-meta .hdr-compact .ic { width: 19px; height: 19px; }
+/* 导出：尺寸/描边/颜色都跟压缩键对齐（.ic 默认 22px、描边 2、颜色 var(--ink)，又大又粗又黑） */
+#header-meta .hdr-export { color: var(--active); }
+#header-meta .hdr-export .ic { width: 19px; height: 19px; stroke-width: 1.7; }
+#header-meta .hdr-export:hover { background: var(--surface); }
 #header-meta .icon-btn:disabled { opacity: .35; cursor: default; }
 
 /* 桌面图标/文字位的悬停提示：原生 title 有 ~1s 延迟，改用 CSS 气泡（hover / 键盘焦点立即出现） */
